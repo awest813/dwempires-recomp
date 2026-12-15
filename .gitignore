@@ -1,0 +1,31 @@
+# Game disc images & extracted/generated game data (never commit)
+Dynasty Warriors 5 - Empires (USA)/
+*.iso
+*.chd
+*.cso
+*.bin
+*.cue
+*.zip
+*.7z
+*.rar
+
+# Saves, states, captures, logs, local launcher config
+*.ps2
+*.state
+*.state.gz
+*.ppm
+*.wav
+*.log
+launcher_config.json
+
+# Recomp generated code, builds, tools, and fetched third-party binaries
+ps2-web-recomp-main/games/
+ps2-web-recomp-main/generated/
+ps2-web-recomp-main/build/
+ps2-web-recomp-main/tools/
+ps2-web-recomp-main/third_party/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
