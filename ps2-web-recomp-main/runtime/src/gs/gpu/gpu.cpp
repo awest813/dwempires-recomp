@@ -1235,6 +1235,15 @@ bool init(Mode m) {
         }
     }
     if (const char *scale = std::getenv("PS2_SCALE")) g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(scale)), 1u, 3u);
+    const std::uint64_t max_storage = std::min<std::uint64_t>(supported.maxStorageBufferBindingSize, supported.maxBufferSize);
+    while (g_scale > 1u) {
+        const std::uint64_t need_scratch = (static_cast<std::uint64_t>(1u << 20) + 2ull * (1u << 19)) * g_scale * g_scale * 4ull;
+        const std::uint64_t need_vram = static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale;
+        if (need_scratch <= max_storage && need_vram <= max_storage) break;
+        std::fprintf(stderr, "[gpu] adapter storage limit %llu MB cannot fit %ux scale, stepping down\n",
+                     static_cast<unsigned long long>(max_storage >> 20), g_scale);
+        --g_scale;
+    }
     g_copy_words = (1u << 20) * g_scale * g_scale;
     g_tiles_per_row = (2048 * static_cast<int>(g_scale) + 15) / 16;
     g_tile_count.assign(static_cast<std::size_t>(g_tiles_per_row) * g_tiles_per_row, 0);

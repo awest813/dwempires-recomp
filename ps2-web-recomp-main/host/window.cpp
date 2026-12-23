@@ -232,30 +232,33 @@ void poll_port(int port) {
 }
 
 std::string g_quick_state_path;
-std::atomic<int> g_state_toast{0}; // 1=saved, 2=loaded, 3=save_err, 4=load_err
+int g_save_slot = 1;
+std::atomic<int> g_state_toast{0}; // 1=saved, 2=loaded, 3=save_err, 4=load_err, 5=slot_changed
 std::atomic<Uint32> g_state_toast_until{0};
+
+std::string quick_state_path_for(int slot) {
+    const std::string suffix = ".slot" + std::to_string(slot) + ".state";
+    if (!ps2::g_options.memcard_path.empty()) {
+        std::filesystem::path p(ps2::g_options.memcard_path);
+        p.replace_extension(suffix);
+        return p.string();
+    }
+    return "ps2" + suffix;
+}
 
 void on_quick_state_done(bool loading, bool success) {
     if (loading && success && g_audio) SDL_ClearQueuedAudio(g_audio);
     g_state_toast.store(loading ? (success ? 2 : 4) : (success ? 1 : 3));
     g_state_toast_until.store(SDL_GetTicks() + 3000u);
-    std::fprintf(stderr, "[state] %s %s (%s)\n", loading ? "quick-load" : "quick-save", success ? "ok" : "failed", g_quick_state_path.c_str());
+    std::fprintf(stderr, "[state] slot %d %s %s (%s)\n", g_save_slot, loading ? "quick-load" : "quick-save", success ? "ok" : "failed", g_quick_state_path.c_str());
 }
 
 void trigger_quick_state(bool loading) {
-    if (g_quick_state_path.empty()) {
-        if (!ps2::g_options.memcard_path.empty()) {
-            std::filesystem::path p(ps2::g_options.memcard_path);
-            p.replace_extension(".quick.state");
-            g_quick_state_path = p.string();
-        } else {
-            g_quick_state_path = "ps2_quick.state";
-        }
-    }
+    g_quick_state_path = quick_state_path_for(g_save_slot);
     if (loading && !std::filesystem::exists(g_quick_state_path)) {
         g_state_toast.store(4);
         g_state_toast_until.store(SDL_GetTicks() + 3000u);
-        std::fprintf(stderr, "[state] no quick-save found at %s\n", g_quick_state_path.c_str());
+        std::fprintf(stderr, "[state] no quick-save in slot %d (%s)\n", g_save_slot, g_quick_state_path.c_str());
         return;
     }
     ps2::request_state_operation(loading, g_quick_state_path.c_str(), on_quick_state_done);
@@ -274,6 +277,11 @@ void poll() {
                 trigger_quick_state(false);
             } else if (e.key.keysym.scancode == SDL_SCANCODE_F9) {
                 trigger_quick_state(true);
+            } else if (e.key.keysym.scancode == SDL_SCANCODE_F6) {
+                g_save_slot = (g_save_slot % 4) + 1;
+                g_state_toast.store(5);
+                g_state_toast_until.store(SDL_GetTicks() + 2500u);
+                std::fprintf(stderr, "[state] active quick-save slot: %d\n", g_save_slot);
             }
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
@@ -334,23 +342,30 @@ struct PaceTimer {
 
 void pace() {
     const PaceTimer timer;
-    if (g_audio) {
-        static const Uint32 target_ms = [] {
-            const char *env = std::getenv("PS2_AUDIO_BUFFER_MS");
-            return env ? static_cast<Uint32>(std::clamp(std::atoi(env), 30, 200)) : 80u;
-        }();
-        // The audio device clock paces emulation: wait while more than target_ms of sound is queued.
-        while (SDL_GetQueuedAudioSize(g_audio) > target_ms * kAudioBytesPerMs) SDL_Delay(1);
-        return;
-    }
-    const std::uint64_t frequency = SDL_GetPerformanceFrequency();
-    const std::uint64_t period = frequency / (ps2::g_options.pal ? 50 : 60);
+    const double freq = static_cast<double>(SDL_GetPerformanceFrequency());
+    const double base_ms = ps2::g_options.pal ? 20.0 : 1000.0 / 59.94;
     const std::uint64_t now = SDL_GetPerformanceCounter();
-    if (g_last && now - g_last < period) {
-        SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
-        g_last += period;
-    } else {
-        g_last = now;
+    if (!g_last || static_cast<double>(now - g_last) * 1000.0 / freq > 150.0) g_last = now;
+    double period_ms = base_ms;
+    Uint32 ceiling_ms = 80u;
+    if (g_audio) {
+        static const double target_ms = [] {
+            const char *env = std::getenv("PS2_AUDIO_BUFFER_MS");
+            return env ? static_cast<double>(std::clamp(std::atoi(env), 30, 200)) : 80.0;
+        }();
+        ceiling_ms = static_cast<Uint32>(target_ms + 24.0);
+        const double q_ms = static_cast<double>(SDL_GetQueuedAudioSize(g_audio)) / static_cast<double>(kAudioBytesPerMs);
+        // Gentle audio-clock PLL around target_ms for steady VBlank cadence and low latency.
+        period_ms = base_ms + std::clamp((q_ms - target_ms) * 0.08, -1.5, 2.5);
+    }
+    const std::uint64_t step = static_cast<std::uint64_t>(period_ms * freq / 1000.0);
+    g_last += step;
+    if (g_last > now) {
+        const double wait_ms = static_cast<double>(g_last - now) * 1000.0 / freq;
+        if (wait_ms >= 1.0) SDL_Delay(static_cast<Uint32>(wait_ms));
+    }
+    if (g_audio) {
+        while (SDL_GetQueuedAudioSize(g_audio) > ceiling_ms * kAudioBytesPerMs) SDL_Delay(1);
     }
 }
 
@@ -427,9 +442,9 @@ void show_speed() {
         std::snprintf(title + used, sizeof title - used, "  vu1 interpreted %.0f/s", static_cast<double>(interpreted - interpreted_start) / seconds);
     }
     if (const int toast = g_state_toast.load(); toast && SDL_GetTicks() < g_state_toast_until.load()) {
-        static const char *const kLabels[] = {"", "  [SAVED STATE]", "  [LOADED STATE]", "  [SAVE FAILED]", "  [NO SAVE STATE]"};
+        static const char *const kLabels[] = {"", "  [SAVED SLOT %d]", "  [LOADED SLOT %d]", "  [SAVE FAILED]", "  [SLOT %d EMPTY]", "  [ACTIVE SLOT %d]"};
         const std::size_t used = std::strlen(title);
-        std::snprintf(title + used, sizeof title - used, "%s", kLabels[toast]);
+        std::snprintf(title + used, sizeof title - used, kLabels[toast], g_save_slot);
     }
     SDL_SetWindowTitle(g_window, title);
     start = now;
@@ -510,6 +525,7 @@ bool open_window(bool fullscreen) {
 }
 
 int run_window(const std::function<int()> &emulate) {
+    if (const char *slot = std::getenv("PS2_SAVE_SLOT")) g_save_slot = std::clamp(std::atoi(slot), 1, 4);
     if (std::getenv("PS2_EDGE_AA")) ps2::set_video_options(1u);
     ps2::init_graphics();
     g_gpu_present = attach_gpu();

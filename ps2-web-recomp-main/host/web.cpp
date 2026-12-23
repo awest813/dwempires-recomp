@@ -287,16 +287,20 @@ std::atomic<double> g_emulation_idle{0.0}, g_render_idle{0.0};
 
 void pace() {
     ps2::post_present();
-    if (g_audio.active.load()) {
-        while (audio_queued_ms() > 80.0) usleep(1000);
-        g_next_frame = 0.0;
-        return;
-    }
-    const double period = ps2::g_options.pal ? 20.0 : 1000.0 / 59.94;
+    const double base_period = ps2::g_options.pal ? 20.0 : 1000.0 / 59.94;
     const double now = emscripten_get_now();
-    if (g_next_frame == 0.0 || now - g_next_frame > 200.0) g_next_frame = now;
+    if (g_next_frame == 0.0 || now - g_next_frame > 150.0) g_next_frame = now;
+    double period = base_period;
+    if (g_audio.active.load()) {
+        const double q = audio_queued_ms();
+        // Gentle audio-clock PLL around a 48 ms target for steady VBlank cadence and low latency.
+        period = base_period + std::clamp((q - 48.0) * 0.08, -1.5, 2.5);
+    }
     g_next_frame += period;
     if (g_next_frame > now) usleep(static_cast<useconds_t>((g_next_frame - now) * 1000.0));
+    if (g_audio.active.load()) {
+        while (audio_queued_ms() > 76.0) usleep(1000);
+    }
 }
 
 void on_vblank() {
@@ -499,7 +503,7 @@ int main(int argc, char **argv) {
     };
     for (;;) {
         service_disc();
-        const ps2::Rendered rendered = ps2::render_pending(surface, g_streaming.load() ? streamed : copy ? blit : none, wait_shown, 6.0);
+        const ps2::Rendered rendered = ps2::render_pending(surface, g_streaming.load() ? streamed : copy ? blit : none, wait_shown, 10.0);
         if (rendered == ps2::Rendered::presented) ps2web_frame_done();
         if (rendered != ps2::Rendered::idle) {
             ps2::browser_yield();

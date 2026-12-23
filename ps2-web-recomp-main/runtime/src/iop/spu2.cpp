@@ -167,6 +167,32 @@ Core g_cores[2];
 std::uint32_t g_statx_settling[2] = {};
 bool g_block_end[2][24][2];
 
+struct DcBlocker {
+    float x1[2] = {}, y1[2] = {};
+    void clear() { x1[0] = x1[1] = y1[0] = y1[1] = 0.0f; }
+    std::int32_t step(int ch, std::int32_t in) {
+        const float x = static_cast<float>(in);
+        const float y = x - x1[ch] + 0.9985f * y1[ch];
+        x1[ch] = x;
+        y1[ch] = y;
+        return static_cast<std::int32_t>(y);
+    }
+} g_dc;
+
+std::int16_t soft_clip16(std::int32_t v) {
+    constexpr std::int32_t kKnee = 28672;
+    constexpr std::int32_t kHead = 32767 - kKnee;
+    if (v > kKnee) {
+        const std::int32_t ex = v - kKnee;
+        return static_cast<std::int16_t>(kKnee + (ex * kHead) / (ex + kHead));
+    }
+    if (v < -kKnee) {
+        const std::int32_t ex = -v - kKnee;
+        return static_cast<std::int16_t>(-(kKnee + (ex * kHead) / (ex + kHead)));
+    }
+    return static_cast<std::int16_t>(v);
+}
+
 bool *block_end(const Voice &v) {
     const int c = &v >= g_cores[1].voices ? 1 : 0;
     return g_block_end[c][&v - g_cores[c].voices];
@@ -556,8 +582,10 @@ void tick() {
     }
     const bool core1_active = (g_cores[1].attr & 0x8000u) != 0;
     for (unsigned n = 0; n < kBatch; ++n) {
-        out[n * 2] = clamp16(core1_active ? core_out[1][n][0] : core_out[0][n][0]);
-        out[n * 2 + 1] = clamp16(core1_active ? core_out[1][n][1] : core_out[0][n][1]);
+        const std::int32_t l = core1_active ? core_out[1][n][0] : core_out[0][n][0];
+        const std::int32_t r = core1_active ? core_out[1][n][1] : core_out[0][n][1];
+        out[n * 2] = soft_clip16(g_dc.step(0, l));
+        out[n * 2 + 1] = soft_clip16(g_dc.step(1, r));
     }
     write_rings(0, rings[0]);
     write_rings(1, rings[1]);
@@ -764,6 +792,7 @@ void reset() {
     std::fill(g_ram.begin(), g_ram.end(), 0);
     for (Core &k : g_cores) k = Core{};
     std::memset(g_block_end, 0, sizeof g_block_end);
+    g_dc.clear();
     g_spdif_out = g_spdif_mode = g_spdif_media = 0;
     g_audio.clear();
     g_record = std::getenv("PS2_DUMP_AUDIO") != nullptr;
@@ -855,9 +884,11 @@ void state(ps2::state::Stream &s) {
     s.vec(g_ram);
     for (Core &k : g_cores) {
         s.pod(k.voices);
-        if (s.loading())
+        if (s.loading()) {
             for (const Voice &v : k.voices)
                 for (int i = 0; i < 2; ++i) block_end(v)[i] = (g_ram[v.block[i] & kRamMask] >> 8) & 1u;
+            g_dc.clear();
+        }
         s.pod(k.attr);
         s.pod(k.admas);
         s.pod(k.irqa);

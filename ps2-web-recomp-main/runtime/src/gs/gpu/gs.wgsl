@@ -1001,10 +1001,10 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             var uy = py;
             let direct = s.tpsm == 0x00u || s.tpsm == 0x01u || s.tpsm == 0x02u || s.tpsm == 0x0Au || s.tpsm >= 0x30u;
             let point = has(s, F_TME) && (!has(s, F_BILINEAR) || direct);
-            if (point && abs(du) >= abs(dx) * 0.999) {
+            if (point && abs(du) >= abs(dx) * 0.995) {
                 ux = f32(x);
             }
-            if (point && abs(dv) >= abs(dy) * 0.999) {
+            if (point && abs(dv) >= abs(dy) * 0.995) {
                 uy = f32(y);
             }
             let cx = f32(x);

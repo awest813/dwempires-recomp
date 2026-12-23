@@ -167,6 +167,7 @@ def default_config() -> dict:
         "muted": False,
         "reverb": True,
         "audio_buffer": "Balanced (80ms)",
+        "save_slot": "1",
         "web_port": "8620",
         "web_lan": False,
     }
@@ -433,9 +434,14 @@ class DW5ELauncher(tk.Tk):
 
         save_row = ttk.Frame(right_col, style="Card.TFrame")
         save_row.pack(fill="x", pady=(4, 8))
+        ttk.Label(save_row, text="Slot:", style="Card.TLabel").pack(side="left")
+        self.save_slot_var = tk.StringVar(value=str(self.cfg.get("save_slot", "1")))
+        slot_box = ttk.Combobox(save_row, textvariable=self.save_slot_var, values=["1", "2", "3", "4"], state="readonly", width=3)
+        slot_box.pack(side="left", padx=(4, 8))
+        slot_box.bind("<<ComboboxSelected>>", lambda _e: self._refresh_status())
         self.quickstate_lbl = ttk.Label(save_row, text="", style="Muted.TLabel")
         self.quickstate_lbl.pack(side="left")
-        self._btn(save_row, "Open Saves Folder", self._open_saves_folder).pack(side="right")
+        self._btn(save_row, "Saves Folder", self._open_saves_folder).pack(side="right")
 
         ttk.Label(right_col, text="WEB SERVER", style="Section.TLabel").pack(anchor="w", pady=(2, 4))
         web_row = ttk.Frame(right_col, style="Card.TFrame")
@@ -449,7 +455,7 @@ class DW5ELauncher(tk.Tk):
         ctrl.pack(fill="x", pady=(0, 10))
         ttk.Label(
             ctrl,
-            text="Controls:  Arrows = D-Pad · I/J/K/L = Move · U/O or Num4/6/8/2 = Camera · Z/X/A/S = X/O/Sq/Tri · Q/W/1/2 = L1/R1/L2/R2 · F5/F9 = Quick Save/Load · F11 = Fullscreen",
+            text="Controls:  Arrows = D-Pad · I/J/K/L = Move · U/O or Num4/6/8/2 = Camera · Z/X/A/S = X/O/Sq/Tri · Q/W/1/2 = L1/R1/L2/R2 · F5/F9/F6 = Save/Load/Slot · F11 = Fullscreen",
             style="Muted.TLabel",
         ).pack(anchor="w")
 
@@ -513,12 +519,13 @@ class DW5ELauncher(tk.Tk):
         self.status_badge.configure(text=f"{ready}/3 Builds Ready", fg=GREEN if ready == 3 else AMBER)
 
         mc = Path(self.memcard_var.get().strip() or str(DEFAULT_MEMCARD))
-        qs = mc.with_suffix(".quick.state")
+        slot = self.save_slot_var.get()
+        qs = mc.with_suffix(f".slot{slot}.state")
         if qs.is_file():
             ts = datetime.datetime.fromtimestamp(qs.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-            self.quickstate_lbl.configure(text=f"Quick-save: {qs.name} ({ts})")
+            self.quickstate_lbl.configure(text=f"Saved ({ts})")
         else:
-            self.quickstate_lbl.configure(text="Quick-save: none yet (press F5 in-game)")
+            self.quickstate_lbl.configure(text="Empty (F5 to save)")
 
     def _on_mode_change(self) -> None:
         mode = self.mode_var.get()
@@ -545,6 +552,7 @@ class DW5ELauncher(tk.Tk):
             "muted": self.muted_var.get(),
             "reverb": self.reverb_var.get(),
             "audio_buffer": self.audio_buf_var.get(),
+            "save_slot": self.save_slot_var.get(),
             "web_port": self.port_var.get().strip() or "8620",
             "web_lan": self.lan_var.get(),
         })
@@ -565,6 +573,7 @@ class DW5ELauncher(tk.Tk):
         self.muted_var.set(d["muted"])
         self.reverb_var.set(d["reverb"])
         self.audio_buf_var.set(d["audio_buffer"])
+        self.save_slot_var.set(d["save_slot"])
         self.port_var.set(d["web_port"])
         self.lan_var.set(d["web_lan"])
         self._update_volume_label()
@@ -743,6 +752,7 @@ class DW5ELauncher(tk.Tk):
         env["PS2_TITLE"] = "Dynasty Warriors 5: Empires"
         env["PS2_VOLUME"] = "0" if self.muted_var.get() else str(int(self.volume_var.get()))
         env["PS2_AUDIO_BUFFER_MS"] = AUDIO_BUFFER_PRESETS.get(self.audio_buf_var.get(), "80")
+        env["PS2_SAVE_SLOT"] = self.save_slot_var.get()
         if self.reverb_var.get():
             env.pop("PS2_SPU2_NO_REVERB", None)
         else:
